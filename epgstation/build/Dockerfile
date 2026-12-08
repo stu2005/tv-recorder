@@ -110,7 +110,7 @@ COPY --from=jls-builder /build/join_logo_scp_trial/ /join_logo_scp_trial/
 # ==========================================
 # Stage 4: 最終実行イメージ (Debian Trixie ARM64)
 # ==========================================
-FROM --platform=linux/arm64 node:24.23.0-trixie-slim
+FROM --platform=linux/arm64 node:26.14.0-trixie-slim
 
 WORKDIR /app/
 EXPOSE 8888
