@@ -1,0 +1,105 @@
+name: Build and Push Docker Images
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "main"
+    paths:
+      - 'epgstation/**'
+      - 'mirakurun/**'
+      - 'scan/**'
+  schedule:
+    - cron: '29 16 * * *'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # 1. 変更検知 & 対象ごとのランナー・アーキテクチャの動的マトリックス生成
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            epgstation:
+              - 'epgstation/**'
+            mirakurun:
+              - 'mirakurun/**'
+            isdb-scanner:
+              - 'scan/isdb-scanner/**'
+            tvchannels-scan:
+              - 'scan/tvchannels-scan/**'
+
+      - name: Build target matrix
+        id: set-matrix
+        run: |
+          TARGETS=()
+          IS_ALL="${{ github.event_name != 'push' }}"
+
+          # EPGStation のみ ARM64 ランナーでネイティブビルド
+          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.epgstation }}" = "true" ]; then
+            TARGETS+=('{"name":"epgstation","context":"./epgstation/build/","image":"ghcr.io/stu2005/epgstation","platform":"linux/arm64","runner":"ubuntu-24.04-arm"}')
+          fi
+
+          # その他 3 つは標準の amd64 ランナーでネイティブビルド
+          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.mirakurun }}" = "true" ]; then
+            TARGETS+=('{"name":"mirakurun","context":"./mirakurun/build/","image":"ghcr.io/stu2005/mirakurun","platform":"linux/amd64","runner":"ubuntu-latest"}')
+          fi
+          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.isdb-scanner }}" = "true" ]; then
+            TARGETS+=('{"name":"isdb-scanner","context":"./scan/isdb-scanner/build/","image":"ghcr.io/stu2005/isdb-scanner","platform":"linux/amd64","runner":"ubuntu-latest"}')
+          fi
+          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.tvchannels-scan }}" = "true" ]; then
+            TARGETS+=('{"name":"tvchannels-scan","context":"./scan/tvchannels-scan/build/","image":"ghcr.io/stu2005/tvchannels-scan","platform":"linux/amd64","runner":"ubuntu-latest"}')
+          fi
+
+          # 配列を JSON 化
+          JSON=$(IFS=,; echo "[${TARGETS[*]}]")
+          echo "matrix=$JSON" >> $GITHUB_OUTPUT
+
+  # 2. それぞれ指定されたネイティブ環境で並列ビルド
+  build:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.detect-changes.outputs.matrix) }}
+    # ★ EPGStation は ubuntu-24.04-arm、他は ubuntu-latest で動的に切り替え
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # QEMU 不要！それぞれが自身のネイティブホストで動作します
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["registry-1.docker.io", "mirror.gcr.io", "public.ecr.aws/docker"]
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

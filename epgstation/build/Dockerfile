@@ -1,164 +1,189 @@
-# Build ffmpeg, jls
-FROM ghcr.io/tobitti0/docker-avisynthplus:8.0.1-ubuntu2404 AS build
-# Set environment variable
+# syntax=docker/dockerfile:1
+
+# ==========================================
+# Stage 1: 公式 EPGStation (Debian Trixie ARM64)
+# ==========================================
+FROM --platform=linux/arm64 l3tnun/epgstation:v3.0.0-beta4-debian AS epgstation-bin
+
+
+# ==========================================
+# Stage 2: JLS / delogo ビルド
+# ==========================================
+FROM --platform=linux/arm64 buildpack-deps:trixie AS jls-builder
 ARG DEBIAN_FRONTEND=noninteractive
-# Set workdir
 WORKDIR /src/
 
-# Install requires for build
-RUN <<EOF bash -ex 
-    apt-get update -q
-    apt-get full-upgrade -qy --no-install-recommends --no-install-suggests \
-      ninja-build+ \
-      cmake+ \
-      libboost-all-dev+ \
-      curl+ \
-      ca-certificates+ \
-      git+ \
-      make+ \
-      gcc+ \
-      g+++ \
-      unzip+
+# deb-multimedia 公式 DEB822 形式から avisynth+-dev を導入
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    <<'EOF' bash -ex
+    rm -f /etc/apt/apt.conf.d/docker-clean
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
+
+    apt-get update
+    apt-get install -y --no-install-recommends gpgv
+
+    curl -fsSL https://www.deb-multimedia.org/pool/main/d/deb-multimedia-keyring/deb-multimedia-keyring_2024.9.1_all.deb -o /tmp/keyring.deb
+    apt-get install -y --no-install-recommends /tmp/keyring.deb
+    rm -f /tmp/keyring.deb
+
+    cat <<'SOURCES' > /etc/apt/sources.list.d/deb-multimedia.sources
+Types: deb
+URIs: https://www.deb-multimedia.org
+Suites: trixie
+Components: main non-free
+Signed-By: /usr/share/keyrings/deb-multimedia-keyring.pgp
+Enabled: yes
+SOURCES
+
+    apt-get update
+    apt-get install -y --no-install-recommends \
+      avisynth+-dev \
+      ninja-build cmake libboost-all-dev unzip
 EOF
 
-# Setup
-RUN <<EOF bash -ex 
-    mkdir -p /build/usr/local/bin/
-    git clone -q --recursive https://github.com/stu2005/JoinLogoScpTrialSetLinux .
-    git submodule -q foreach git pull -q origin master
-EOF
+# JLS セットのビルド
+RUN <<'EOF' bash -ex
+    # 成果物の退避先ディレクトリを確実に作成
+    mkdir -p /build
 
-# Build chapter_exe
-RUN <<EOF bash -ex
-    cd ./modules/chapter_exe/src/
+    git clone --depth 1 --recursive https://github.com/stu2005/JoinLogoScpTrialSetLinux /src/jls
+
+    # パッケージ版 (/usr/include/avisynth) を直接参照するように書き換え
+    find /src/jls/modules/ -name "Makefile" -exec sed -i 's@/usr/local/include/avisynth@/usr/include/avisynth@g' {} +
+
+    # バイナリの格納先（絶対パスで固定）
+    TARGET_DIR="/src/jls/modules/join_logo_scp_trial"
+    mkdir -p "${TARGET_DIR}/bin"
+
+    # chapter_exe
+    cd /src/jls/modules/chapter_exe/src/
     sed -i '3i#include <cstdint>' compat.h
     make -j$(nproc)
-    mv chapter_exe ../../join_logo_scp_trial/bin/
-EOF
+    mv chapter_exe "${TARGET_DIR}/bin/"
 
-# Build logoframe
-RUN <<EOF bash -ex
-    cd ./modules/logoframe/src/
+    # logoframe
+    cd /src/jls/modules/logoframe/src/
     make -j$(nproc)
-    mv logoframe ../../join_logo_scp_trial/bin/
-EOF
+    mv logoframe "${TARGET_DIR}/bin/"
 
-# Build jls
-RUN <<EOF bash -ex
-    cd ./modules/join_logo_scp/src/
+    # join_logo_scp
+    cd /src/jls/modules/join_logo_scp/src/
     make -j$(nproc)
-    mv join_logo_scp ../../join_logo_scp_trial/bin/
-EOF
+    mv join_logo_scp "${TARGET_DIR}/bin/"
 
-# Build tsdivider
-RUN <<EOF bash -ex
-    cd ./modules/tsdivider/
+    # tsdivider
+    cd /src/jls/modules/tsdivider/
     cmake . -GNinja -DCMAKE_BUILD_TYPE=Release
     ninja -j$(nproc)
-    mv ./tsdivider ../join_logo_scp_trial/bin/
+    mv tsdivider "${TARGET_DIR}/bin/"
+
+    # まとめたディレクトリを /build に移動
+    mv "${TARGET_DIR}" /build/join_logo_scp_trial
 EOF
 
-# Copy artifacts
-RUN <<EOF bash -ex
-    mv ./modules/join_logo_scp_trial/bin/* /build/usr/local/bin/
-EOF
-
-# Build delogo
-RUN <<EOF bash -ex
-    cd /
-    curl -Lso/delogo.zip https://github.com/tobitti0/delogo-AviSynthPlus-Linux/archive/refs/heads/master.zip
-    unzip -qq ./delogo.zip
-    cd ./delogo-AviSynthPlus-Linux-master/src/
+# delogo のビルド (AviSynth+ プラグイン)
+RUN <<'EOF' bash -ex
+    curl -Lso /delogo.zip https://github.com/tobitti0/delogo-AviSynthPlus-Linux/archive/refs/heads/master.zip
+    unzip -qq /delogo.zip -d /src/
+    cd /src/delogo-AviSynthPlus-Linux-master/src/
+    sed -i 's@/usr/local/include/avisynth@/usr/include/avisynth@g' Makefile
     make -j$(nproc)
     mkdir -p /build/usr/local/lib/avisynth/
-    mv libdelogo.so /build/usr/local/lib/avisynth/
+    cp libdelogo.so /build/usr/local/lib/avisynth/
 EOF
 
-# Get nodejs and jlse
-FROM library/node:18.20.8-bookworm-slim AS nodejs
-FROM library/buildpack-deps:24.04-scm AS jlse_node
-COPY --from=nodejs /usr/local/ /usr/local/
-COPY --from=nodejs /opt/ /opt/
-RUN yarn global add -s https://github.com/stu2005/join_logo_scp_trial
 
-# Putting together the artifacts
-FROM l3tnun/epgstation:v2.10.0-debian AS epgstation
-FROM scratch AS artifacts
-
-# jls
-COPY --from=build /build/ /build/
+# ==========================================
+# Stage 3: 成果物集約 (rootfs)
+# ==========================================
+FROM scratch AS rootfs
 
 # EPGStation
-COPY --from=epgstation /app/ /build/app/
-
-# Yarn
-COPY --from=jlse_node /opt/ /build/opt/
-
-# Nodejs, npm, jlse
-COPY --from=jlse_node /usr/local/ /build/usr/local/
+COPY --from=epgstation-bin /app/ /app/
+# AviSynth プラグイン
+COPY --from=jls-builder /build/usr/local/ /usr/local/
+# バイナリが最初から bin/ に揃っている join_logo_scp_trial
+COPY --from=jls-builder /build/join_logo_scp_trial/ /join_logo_scp_trial/
 
 
-# Final image
-FROM ghcr.io/tobitti0/docker-avisynthplus:8.0.1-ubuntu2404
-# Set the working directory
+# ==========================================
+# Stage 4: 最終実行イメージ (Debian Trixie ARM64)
+# ==========================================
+FROM --platform=linux/arm64 node:24.23.0-trixie-slim
+
 WORKDIR /app/
-
-# Open port
 EXPOSE 8888
-
-# Set environments
 ENV TZ="Asia/Tokyo"
 ARG DEBIAN_FRONTEND=noninteractive
-
-# Directories that need to be mounted to run
 VOLUME /app/data/ /app/thumbnail/ /app/recorded/
 
-# Set a command to be executed at startup
-ENTRYPOINT ["node"]
-CMD ["./dist/index.js"]
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    <<'EOF' bash -ex
+    rm -f /etc/apt/apt.conf.d/docker-clean
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
 
-# Check if container is running
+    apt-get update
+    apt-get install -y --no-install-recommends \
+      curl ca-certificates gpgv gnupg procps ffmpeg \
+      libboost-program-options1.83.0 libboost-filesystem1.83.0
+
+    # deb-multimedia 公式 DEB822 から avisynth+ ランタイムをインストール
+    curl -fsSL https://www.deb-multimedia.org/pool/main/d/deb-multimedia-keyring/deb-multimedia-keyring_2024.9.1_all.deb -o /tmp/keyring.deb
+    apt-get install -y --no-install-recommends /tmp/keyring.deb
+    rm -f /tmp/keyring.deb
+
+    cat <<'SOURCES' > /etc/apt/sources.list.d/deb-multimedia.sources
+Types: deb
+URIs: https://www.deb-multimedia.org
+Suites: trixie
+Components: main non-free
+Signed-By: /usr/share/keyrings/deb-multimedia-keyring.pgp
+Enabled: yes
+SOURCES
+
+    apt-get update
+    apt-get install -y --no-install-recommends avisynth+
+
+    # Rockchip / rkmppenc パッケージ群の動的取得・インストール
+    get_deb() {
+      curl -s "https://api.github.com/repos/$1/releases/latest" \
+        | grep "browser_download_url" | grep -E "$2" | cut -d '"' -f 4 | head -n 1
+    }
+
+    mkdir -p /tmp/rk
+    curl -Ls "$(get_deb tsukumijima/mpp-rockchip 'librockchip-mpp1_.*_arm64\.deb')" -o /tmp/rk/mpp.deb
+    curl -Ls "$(get_deb tsukumijima/librga-rockchip 'librga2_.*_arm64\.deb')" -o /tmp/rk/rga.deb
+    curl -Ls "$(get_deb rigaya/rkmppenc 'rkmppenc_.*_arm64\.deb')" -o /tmp/rk/rkmppenc.deb
+
+    apt-get install -y --no-install-recommends /tmp/rk/*.deb
+    rm -rf /tmp/rk
+
+    rm -rf /var/lib/apt/lists/*
+EOF
+
+# 成果物の一括配置 (たった 1 レイヤー)
+COPY --from=rootfs / /
+
+# 公式手順: npm link で jlse コマンドを登録し、動作検証
+RUN <<'EOF' bash -ex
+    ldconfig
+
+    # 公式準拠: /join_logo_scp_trial 内で npm 依存解決とグローバルリンクを実行
+    cd /join_logo_scp_trial
+    npm install --omit=dev
+    npm link
+
+    # 動作確認 (手動リンクは一切不要！)
+    node -v
+    ffprobe -version
+    rkmppenc --version
+    jlse --version
+EOF
+
 HEALTHCHECK --interval=10s --timeout=3s \
   CMD curl -fsSL http://localhost:8888/api/version || exit 1
 
-# Copy artifacts
-COPY --from=artifacts /build/ /
-
-# Postinstall
-RUN <<EOF bash -ex
-
-  # Link artifacts
-    ln -s /usr/local/bin/chapter_exe /usr/local/share/.config/yarn/global/node_modules/join_logo_scp_trial/bin/chapter_exe
-    ln -s /usr/local/bin/logoframe /usr/local/share/.config/yarn/global/node_modules/join_logo_scp_trial/bin/logoframe
-    ln -s /usr/local/bin/join_logo_scp /usr/local/share/.config/yarn/global/node_modules/join_logo_scp_trial/bin/join_logo_scp
-    ln -s /usr/local/bin/tsdivider /usr/local/share/.config/yarn/global/node_modules/join_logo_scp_trial/bin/tsdivider
-
-  # Update and install
-    apt-get update -q
-    apt-get full-upgrade -qy --autoremove --purge --no-install-recommends --no-install-suggests \
-      libboost-program-options1.83.0+ \
-      libboost-filesystem1.83.0+ \
-      curl+ \
-      ca-certificates+
-    curl -Ls https://raw.githubusercontent.com/stu2005/tv-recorder/refs/heads/main/epgstation/build/scripts/get_qsvencc.sh | bash
-    apt-get install -qy --no-install-recommends --no-install-suggests \
-      /qsvencc.deb
-    
-  # Test
-    node -v
-    ffmpeg -version
-    qsvencc --version
-    chapter_exe || true
-    jlse --version
-    logoframe || true
-    tsdivider --version
-
-  # Clean
-    apt-get clean -q
-    rm -rf \
-      /var/lib/apt/lists/* \
-      /tmp/* \
-      /var/tmp/* \
-      /*.deb \
-
-EOF
+ENTRYPOINT ["npm"]
+CMD ["start"]
