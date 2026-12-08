@@ -1,44 +1,66 @@
-# Build stage
-FROM library/alpine:3.24.3 AS build
+# syntax=docker/dockerfile:1
 
-# Setup
-RUN <<EOF ash -ex
-    apk upgrade -qU --no-cache
-    apk add -qU --no-cache alpine-sdk make gcc musl-dev linux-headers autoconf automake g++
-    mkdir -p /build/etc/apk/
-    mv /etc/apk/repositories /build/etc/apk/repositories
-EOF
+# ==========================================
+# Stage 1: stz2012/epgdump のビルド
+# ==========================================
+FROM buildpack-deps:trixie AS epgdump-builder
 
-# Build recpt1
-RUN <<EOF ash -ex
-    wget -qO /recpt1.zip https://github.com/hendecarows/recpt1/archive/refs/heads/feature-px4.zip
-    cd /
-    unzip -qq ./recpt1.zip
-    cd /recpt1-feature-px4/recpt1/
-    mkdir -p /build/usr/local/bin/
-    ./autogen.sh
-    ./configure
+WORKDIR /src
+RUN <<'EOF' bash -ex
+    git clone --depth 1 https://github.com/stz2012/epgdump.git .
     make -j$(nproc)
-    make prefix=/build/usr/local install
+    mkdir -p /build/usr/local/bin
+    cp epgdump /build/usr/local/bin/
 EOF
 
 
-# Final image
-FROM collelog/tvchannels-scan:latest-alpine
+# ==========================================
+# Stage 2: 最終実行イメージ (Debian Trixie)
+# ==========================================
+FROM debian:13.8-slim
+ARG DEBIAN_FRONTEND=noninteractive
+ENV TZ="Asia/Tokyo"
 
-# Set environment variable
-ENV TZ=Asia/Tokyo
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    <<'EOF' bash -ex
+    rm -f /etc/apt/apt.conf.d/docker-clean
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
 
-# Copy build stage artifacts
-COPY --from=build /build/ /
+    apt-get update
+    apt-get install -y --no-install-recommends \
+      curl ca-certificates libxml2-utils procps
 
-# Postinstall
-RUN <<EOF ash -ex
+    ARCH=$(dpkg --print-architecture)
 
-  # Update
-    apk upgrade -qU --no-cache
+    # grep -oE で確実に .deb のダウンロード URL だけを抽出 (1行JSON対策 + プレリリース除外)
+    RECISDB_URL=$(curl -fsSL -H "User-Agent: DockerBuild" "https://api.github.com/repos/kazuki0824/recisdb-rs/releases" \
+      | grep -oE "https://github\.com/kazuki0824/recisdb-rs/releases/download/[^\"]+_${ARCH}\.deb" \
+      | grep -vE "rc|alpha|beta" \
+      | head -n 1)
 
-  # Test
-    recpt1 -v
+    if [ -z "$RECISDB_URL" ]; then
+        echo "エラー: recisdb の deb パッケージが見つかりませんでした" >&2
+        exit 1
+    fi
 
+    curl -fsSL "$RECISDB_URL" -o /tmp/recisdb.deb
+    apt-get install -y --no-install-recommends /tmp/recisdb.deb
+    rm -f /tmp/recisdb.deb
+
+    rm -rf /var/lib/apt/lists/*
 EOF
+
+# ビルドした epgdump を配置
+COPY --from=epgdump-builder /build/usr/local/ /usr/local/
+
+WORKDIR /opt/tvchannels-scan/
+
+# 動作テスト
+RUN <<'EOF' bash -ex
+    recisdb -V
+    epgdump -v || true
+    which xmllint
+EOF
+
+ENTRYPOINT ["/bin/sh", "-c", "if [ -f /opt/tvchannels-scan/scanner ]; then exec /opt/tvchannels-scan/scanner; else echo 'scanner not found' && exit 1; fi"]
