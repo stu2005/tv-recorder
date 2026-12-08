@@ -1,31 +1,44 @@
 version: 2
 
-
 updates:
-
+  # 1. EPGStation 専用: Node.js 24 系と Debian Trixie に完全固定
   - package-ecosystem: "docker"
-    directories:
-      - "/scan/tvchannels-scan/build/"
-      - "/epgstation/build/"
-      - "/mirakurun/build/"
-      - "/scan/isdb-scanner/build/"
+    directory: "/epgstation/build/"
     schedule:
       interval: "daily"
     ignore:
+      # Node.js は 25 以上をブロック (ABI互換性維持のため 24 系に固定)
+      - dependency-name: "node"
+        versions: [">= 25"]
       - dependency-name: "library/node"
-        update-types: ["version-update:semver-major"]
+        versions: [">= 25"]
+      # buildpack-deps は trixie タグのまま固定 (別OSや次期Debianへの変更をブロック)
+      - dependency-name: "buildpack-deps"
       - dependency-name: "library/buildpack-deps"
-        versions: ["> 24.04", "< 25.0"]
-      - dependency-name: "library/buildpack-deps"
-        versions: [">= 25.0"]
 
-      
+  # 2. その他のビルドディレクトリ (mirakurun, スキャナ類)
+  - package-ecosystem: "docker"
+    directories:
+      - "/mirakurun/build/"
+      - "/scan/isdb-scanner/build/"
+      - "/scan/tvchannels-scan/build/"
+    schedule:
+      interval: "daily"
+    ignore:
+      # buildpack-deps / debian は trixie タグのまま固定
+      - dependency-name: "buildpack-deps"
+      - dependency-name: "library/buildpack-deps"
+      - dependency-name: "debian"
+      - dependency-name: "library/debian"
+
+  # 3. docker-compose のイメージ更新
   - package-ecosystem: "docker-compose"
     directories:
       - "/"
     schedule:
       interval: "daily"
 
+  # 4. GitHub Actions の更新
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
