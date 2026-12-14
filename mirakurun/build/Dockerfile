@@ -1,7 +1,7 @@
 FROM chinachu/mirakurun:4.3.0 AS mirakurun
 
 # Build stage
-FROM library/rust:1.100.0 AS build
+FROM library/rust:1.100.1 AS build
 
 # Setup
 COPY --from=mirakurun /app/ /build/app/
