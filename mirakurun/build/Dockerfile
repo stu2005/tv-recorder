@@ -25,8 +25,8 @@ Libs.private: -pthread
 Cflags: -I${includedir}/PCSC
 SOBACAS
 
-    apt update
-    apt install -y --no-install-recommends --no-install-suggests \
+    apt-get update
+    apt-get install -y --no-install-recommends --no-install-suggests \
       libdvbv5-dev \
       cmake \
       libpcsclite-dev \
@@ -103,8 +103,8 @@ COPY --from=build /build/ /
 
 # Postinstall
 RUN <<EOF bash -ex
-    apt update
-    apt install -y --no-install-recommends --no-install-suggests curl libdvbv5-0t64   
+    apt-get update
+    apt-get install -y --no-install-recommends --no-install-suggests curl libdvbv5-0t64   
     rm -rf /var/lib/apt/lists/*
     recisdb -V
 EOF
