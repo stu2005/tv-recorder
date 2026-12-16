@@ -6,8 +6,9 @@ on:
     branches:
       - "main"
     paths:
-      - 'epgstation/**'
-      - 'mirakurun/**'
+      #- 'epgstation/**'
+      #- 'mirakurun/**'
+      - 'mirakc/**'
       - 'scan/**'
   schedule:
     - cron: '29 16 * * *'
@@ -28,10 +29,12 @@ jobs:
         id: filter
         with:
           filters: |
-            epgstation:
-              - 'epgstation/**'
-            mirakurun:
-              - 'mirakurun/**'
+            #epgstation:
+            #  - 'epgstation/**'
+            #mirakurun:
+            #  - 'mirakurun/**'
+            mirakc:
+              - 'mirakc/**'
             isdb-scanner:
               - 'scan/isdb-scanner/**'
             tvchannels-scan:
@@ -44,13 +47,16 @@ jobs:
           IS_ALL="${{ github.event_name != 'push' }}"
 
           # EPGStation のみ ARM64 ランナーでネイティブビルド
-          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.epgstation }}" = "true" ]; then
-            TARGETS+=('{"name":"epgstation","context":"./epgstation/build/","image":"ghcr.io/stu2005/epgstation","platform":"linux/arm64","runner":"ubuntu-24.04-arm"}')
-          fi
+          #if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.epgstation }}" = "true" ]; then
+          #  TARGETS+=('{"name":"epgstation","context":"./epgstation/build/","image":"ghcr.io/stu2005/epgstation","platform":"linux/arm64","runner":"ubuntu-24.04-arm"}')
+          #fi
 
           # その他 3 つは標準の amd64 ランナーでネイティブビルド
-          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.mirakurun }}" = "true" ]; then
-            TARGETS+=('{"name":"mirakurun","context":"./mirakurun/build/","image":"ghcr.io/stu2005/mirakurun","platform":"linux/amd64","runner":"ubuntu-latest"}')
+          #if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.mirakurun }}" = "true" ]; then
+          #  TARGETS+=('{"name":"mirakurun","context":"./mirakurun/build/","image":"ghcr.io/stu2005/mirakurun","platform":"linux/amd64","runner":"ubuntu-latest"}')
+          #fi
+          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.mirakc }}" = "true" ]; then
+            TARGETS+=('{"name":"mirakc","context":"./mirakc/build/","image":"ghcr.io/stu2005/mirakc","platform":"linux/amd64","runner":"ubuntu-latest"}')
           fi
           if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.isdb-scanner }}" = "true" ]; then
             TARGETS+=('{"name":"isdb-scanner","context":"./scan/isdb-scanner/build/","image":"ghcr.io/stu2005/isdb-scanner","platform":"linux/amd64","runner":"ubuntu-latest"}')
