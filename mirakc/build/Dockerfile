@@ -78,7 +78,7 @@ EOF
 # ==========================================
 # Stage 2: 最終実行イメージ (mirakc 公式 Debian ベース)
 # ==========================================
-FROM mirakc/mirakc:3.4.96-debian
+FROM mirakc/mirakc:3.4.97-debian
 
 ENV TZ="Asia/Tokyo"
 ARG DEBIAN_FRONTEND=noninteractive

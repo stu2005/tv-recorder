@@ -74,7 +74,7 @@ EOF
 
 
 # Final image
-FROM library/node:26.15.0-trixie-slim
+FROM library/node:26.15.1-trixie-slim
 
 # Set environment variables
 ENV DISABLE_PCSCD=1
