@@ -9,7 +9,7 @@ on:
       #- 'epgstation/**'
       #- 'mirakurun/**'
       - 'mirakc/**'
-      - 'scan/**'
+      - 'isdb-scanner/**'
   schedule:
     - cron: '29 16 * * *'
 
@@ -36,9 +36,7 @@ jobs:
             mirakc:
               - 'mirakc/**'
             isdb-scanner:
-              - 'scan/isdb-scanner/**'
-            tvchannels-scan:
-              - 'scan/tvchannels-scan/**'
+              - 'isdb-scanner/**'
 
       - name: Build target matrix
         id: set-matrix
@@ -59,10 +57,7 @@ jobs:
             TARGETS+=('{"name":"mirakc","context":"./mirakc/build/","image":"ghcr.io/stu2005/mirakc","platform":"linux/amd64","runner":"ubuntu-latest"}')
           fi
           if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.isdb-scanner }}" = "true" ]; then
-            TARGETS+=('{"name":"isdb-scanner","context":"./scan/isdb-scanner/build/","image":"ghcr.io/stu2005/isdb-scanner","platform":"linux/amd64","runner":"ubuntu-latest"}')
-          fi
-          if [ "$IS_ALL" = "true" ] || [ "${{ steps.filter.outputs.tvchannels-scan }}" = "true" ]; then
-            TARGETS+=('{"name":"tvchannels-scan","context":"./scan/tvchannels-scan/build/","image":"ghcr.io/stu2005/tvchannels-scan","platform":"linux/amd64","runner":"ubuntu-latest"}')
+            TARGETS+=('{"name":"isdb-scanner","context":"./isdb-scanner/build/","image":"ghcr.io/stu2005/isdb-scanner","platform":"linux/amd64","runner":"ubuntu-latest"}')
           fi
 
           # 配列を JSON 化
