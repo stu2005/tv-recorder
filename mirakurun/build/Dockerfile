@@ -1,7 +1,7 @@
 FROM chinachu/mirakurun:4.3.0 AS mirakurun
 
 # Build stage
-FROM library/rust:1.100.1 AS build
+FROM library/rust:1.101.0 AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG RUSTFLAGS="-L /usr/local/lib"
